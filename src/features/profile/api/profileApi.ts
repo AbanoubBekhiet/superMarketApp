@@ -12,6 +12,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { formatLocalPhone, isValidPhoneNumber, normalizeStoredPhone } from '@/lib/phoneAuth';
 import { firebaseAuth, firestoreDb } from '@/services/firebase/app';
 import {
   mapAddress,
@@ -25,6 +26,7 @@ import type {
   Banner,
   Coupon,
   NotificationItem,
+  ServiceArea,
   Vehicle,
 } from '@/types/domain';
 
@@ -38,16 +40,39 @@ export async function updateProfileInfo(payload: {
   fullName: string;
   phone?: string;
   area?: string;
+  storeName?: string | null;
+  manualAddress?: string | null;
   avatarUrl?: string;
 }): Promise<void> {
   const uid = resolveCurrentUserId();
+  const cleanManualAddress = payload.manualAddress !== undefined ? (payload.manualAddress?.trim() || null) : undefined;
+  const cleanPhone =
+    payload.phone !== undefined && payload.phone.trim()
+      ? isValidPhoneNumber(payload.phone.trim())
+        ? normalizeStoredPhone(payload.phone.trim())
+        : formatLocalPhone(payload.phone.trim())
+      : undefined;
   await updateDoc(doc(firestoreDb, 'users', uid), {
     fullName: payload.fullName.trim(),
-    ...(payload.phone !== undefined ? { phone: payload.phone } : {}),
-    ...(payload.area !== undefined ? { area: payload.area } : {}),
+    ...(cleanPhone !== undefined ? { phone: cleanPhone } : {}),
+    ...(payload.area !== undefined ? { area: payload.area.trim() } : {}),
+    ...(payload.storeName !== undefined ? { storeName: payload.storeName?.trim() || null } : {}),
+    ...(cleanManualAddress !== undefined ? { manualAddress: cleanManualAddress } : {}),
     ...(payload.avatarUrl !== undefined ? { avatarUrl: payload.avatarUrl } : {}),
     updatedAt: new Date().toISOString(),
   });
+
+  if (cleanManualAddress) {
+    const addrSnap = await getDocs(collection(firestoreDb, 'users', uid, 'addresses'));
+    const primary =
+      addrSnap.docs.find((d) => (d.data() as { isDefault?: boolean }).isDefault) ?? addrSnap.docs[0];
+    if (primary) {
+      await updateDoc(primary.ref, {
+        street: cleanManualAddress,
+        ...(payload.area !== undefined && payload.area.trim() ? { area: payload.area.trim() } : {}),
+      }).catch(() => undefined);
+    }
+  }
 }
 
 export async function fetchAddresses(): Promise<Address[]> {
@@ -416,4 +441,76 @@ export async function validateCoupon(code: string): Promise<Coupon | null> {
     expiresAt: c.expiresAt ?? null,
     isActive: c.isActive,
   };
+}
+
+interface FirestoreAreaDoc {
+  name: string;
+  minItemsCount?: number;
+  minOrderTotal?: number;
+  isActive?: boolean;
+  deletedAt?: string | null;
+  createdAt?: string;
+}
+
+export interface UpsertServiceAreaPayload {
+  id?: string;
+  name: string;
+  minItemsCount?: number;
+  minOrderTotal?: number;
+}
+
+export async function fetchServiceAreas(): Promise<ServiceArea[]> {
+  const snap = await getDocs(collection(firestoreDb, 'areas'));
+  return snap.docs
+    .map((d) => ({ id: d.id, data: d.data() as FirestoreAreaDoc }))
+    .filter(({ data }) => !data.deletedAt && data.isActive !== false && Boolean(data.name?.trim()))
+    .map(({ id, data }) => ({
+      id,
+      name: data.name.trim(),
+      minItemsCount: Math.max(0, Math.floor(Number(data.minItemsCount ?? 0) || 0)),
+      minOrderTotal: Math.max(0, Number(data.minOrderTotal ?? 0) || 0),
+      isActive: data.isActive ?? true,
+      createdAt: data.createdAt,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+}
+
+export async function createServiceArea(payload: UpsertServiceAreaPayload): Promise<void> {
+  const cleanName = payload.name.trim();
+  if (!cleanName) throw new Error('يرجى إدخال اسم المنطقة');
+  const minItemsCount = Math.max(0, Math.floor(Number(payload.minItemsCount ?? 0) || 0));
+  const minOrderTotal = Math.max(0, Number(payload.minOrderTotal ?? 0) || 0);
+  const now = new Date().toISOString();
+  await addDoc(collection(firestoreDb, 'areas'), {
+    name: cleanName,
+    minItemsCount,
+    minOrderTotal,
+    isActive: true,
+    deletedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+export async function updateServiceArea(
+  payload: UpsertServiceAreaPayload & { id: string },
+): Promise<void> {
+  const cleanName = payload.name.trim();
+  if (!cleanName) throw new Error('يرجى إدخال اسم المنطقة');
+  const minItemsCount = Math.max(0, Math.floor(Number(payload.minItemsCount ?? 0) || 0));
+  const minOrderTotal = Math.max(0, Number(payload.minOrderTotal ?? 0) || 0);
+  await updateDoc(doc(firestoreDb, 'areas', payload.id), {
+    name: cleanName,
+    minItemsCount,
+    minOrderTotal,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export async function deleteServiceArea(areaId: string): Promise<void> {
+  await updateDoc(doc(firestoreDb, 'areas', areaId), {
+    deletedAt: new Date().toISOString(),
+    isActive: false,
+    updatedAt: new Date().toISOString(),
+  });
 }

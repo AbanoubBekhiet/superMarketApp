@@ -1,4 +1,5 @@
 import { collection, doc, getDoc, getDocs, setDoc } from 'firebase/firestore';
+import { formatLocalPhone } from '@/lib/phoneAuth';
 import { firestoreDb } from '@/services/firebase/app';
 import type { ActiveCart, CartItem } from '@/types/domain';
 
@@ -53,7 +54,7 @@ export async function saveUserCart(
   await setDoc(doc(firestoreDb, 'carts', owner.userId), {
     userId: owner.userId,
     customerName: owner.customerName,
-    customerPhone: owner.customerPhone,
+    customerPhone: formatLocalPhone(owner.customerPhone),
     customerArea: owner.customerArea,
     items: sanitized,
     itemsCount,
@@ -123,7 +124,7 @@ export async function fetchActiveCarts(): Promise<ActiveCart[]> {
         : undefined;
       return {
         ...cart,
-        customerPhone: cart.customerPhone || userData?.phone || '',
+        customerPhone: formatLocalPhone(cart.customerPhone || userData?.phone || ''),
         customerArea: cart.customerArea || primaryAddr?.area || userData?.area || '',
         customerAddress: formattedAddr,
         customerLatitude: primaryAddr?.latitude ?? userData?.latitude ?? null,

@@ -15,6 +15,7 @@ import {
   useDeleteBanner,
   useUpdateAppSetting,
 } from '@/features/profile/hooks/useProfile';
+import { formatLocalPhone } from '@/lib/phoneAuth';
 import { useUiStore } from '@/store/uiStore';
 import { colors } from '@/theme/tokens';
 
@@ -35,8 +36,9 @@ export function AdminSettingsScreen() {
   const [bannerTitle, setBannerTitle] = useState('');
   const [bannerSubtitle, setBannerSubtitle] = useState('');
 
-  const currentSupportPhone =
-    settings.find((s) => s.key === 'support_phone')?.value ?? '+20 102 458 9120';
+  const currentSupportPhone = formatLocalPhone(
+    settings.find((s) => s.key === 'support_phone')?.value ?? '01024589120',
+  ) || '01024589120';
   const supportPhoneValue = supportPhoneDraft ?? currentSupportPhone;
 
   const handleSaveSupportPhone = async () => {

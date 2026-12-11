@@ -28,6 +28,7 @@ import {
   configureNotifications,
   presentLocalNotification,
   registerDevicePushToken,
+  setNotificationRoleResolver,
 } from '@/lib/notifications';
 import { queryClient } from '@/lib/queryClient';
 import { ensureForcedRtl } from '@/lib/rtl';
@@ -39,6 +40,7 @@ import { colors } from '@/theme/tokens';
 
 ensureForcedRtl();
 configureNotifications();
+setNotificationRoleResolver(() => useAuthStore.getState().user?.role);
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 function LiveNotificationWatcher() {
@@ -202,6 +204,7 @@ export default function RootLayout() {
               <Stack.Screen name="(admin)" />
               <Stack.Screen name="admin-settings" />
               <Stack.Screen name="admin-carts" />
+              <Stack.Screen name="admin-areas" />
             </Stack>
             <ToastBanner />
             {!splashDone ? <BrandSplash onFinish={handleSplashFinish} /> : null}

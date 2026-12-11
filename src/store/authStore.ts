@@ -5,7 +5,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { initializeAndLoginOneSignal, logoutOneSignal } from '@/lib/notifications';
-import { sanitizePublicEmail } from '@/lib/phoneAuth';
+import { formatLocalPhone, sanitizePublicEmail } from '@/lib/phoneAuth';
 import { queryClient } from '@/lib/queryClient';
 import { firebaseAuth, firestoreDb } from '@/services/firebase/app';
 import type { FirestoreUserDoc } from '@/services/firebase/mappers';
@@ -75,13 +75,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             id: fbUser.uid,
             firebaseUid: fbUser.uid,
             name: profile.fullName,
-            phone: profile.phone ?? '',
+            phone: formatLocalPhone(profile.phone),
             email: sanitizePublicEmail(profile.email ?? fbUser.email),
             role: profile.role,
             status: 'active',
             isActive: true,
             avatarKey: profile.avatarUrl ?? 'avatar-ahmed',
             area: profile.area ?? 'الإسكندرية',
+            storeName: profile.storeName ?? null,
+            manualAddress: profile.manualAddress ?? null,
             latitude: profile.latitude ?? null,
             longitude: profile.longitude ?? null,
             ordersCount: 0,

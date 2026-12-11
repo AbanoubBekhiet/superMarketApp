@@ -178,3 +178,70 @@ export function useResolvedGeoAddress(params: {
     isResolving: hasCoords && query.isLoading,
   };
 }
+
+export function extractCoordsFromMapsText(
+  input: string,
+): { latitude: number; longitude: number } | null {
+  const clean = input.trim();
+  if (!clean) return null;
+  let decoded = clean;
+  try {
+    decoded = decodeURIComponent(clean);
+  } catch {
+    decoded = clean;
+  }
+
+  const patterns = [
+    /@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/,
+    /[?&](?:q|ll|query|center)=(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/,
+    /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/,
+    /\/(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/,
+    /^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/,
+  ];
+
+  for (const re of patterns) {
+    const m = decoded.match(re);
+    if (m) {
+      const lat = Number(m[1]);
+      const lng = Number(m[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+        return { latitude: lat, longitude: lng };
+      }
+    }
+  }
+  return null;
+}
+
+export async function resolveGoogleMapsLocation(params: {
+  url: string;
+  workerBaseUrl: string;
+  idToken: string | null;
+}): Promise<{ latitude: number; longitude: number }> {
+  const direct = extractCoordsFromMapsText(params.url);
+  if (direct) return direct;
+
+  const baseUrl = params.workerBaseUrl.trim().replace(/\/+$/, '');
+  if (!baseUrl || !params.idToken) {
+    throw new Error('تعذر استخراج الإحداثيات من الرابط');
+  }
+
+  const res = await fetch(`${baseUrl}/utils/resolve-maps-url`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${params.idToken}`,
+    },
+    body: JSON.stringify({ url: params.url.trim() }),
+  });
+  const json = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    latitude?: number;
+    longitude?: number;
+    error?: string;
+  } | null;
+
+  if (!res.ok || !json?.ok || typeof json.latitude !== 'number' || typeof json.longitude !== 'number') {
+    throw new Error(json?.error || 'تعذر استخراج الإحداثيات من رابط الخريطة');
+  }
+  return { latitude: json.latitude, longitude: json.longitude };
+}

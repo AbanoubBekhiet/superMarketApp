@@ -1,4 +1,4 @@
-import { sanitizePublicEmail } from '@/lib/phoneAuth';
+import { formatLocalPhone, sanitizePublicEmail } from '@/lib/phoneAuth';
 import type {
   Address,
   Category,
@@ -108,6 +108,8 @@ export interface FirestoreUserDoc {
   role: User['role'];
   isActive: boolean;
   area?: string;
+  storeName?: string | null;
+  manualAddress?: string | null;
   latitude?: number | null;
   longitude?: number | null;
   deletedAt?: string | null;
@@ -221,7 +223,9 @@ export function mapOrder(id: string, row: FirestoreOrderDoc): Order {
     code: row.code,
     customerId: row.userId,
     customerName: row.customerNameSnapshot,
-    customerPhone: row.customerPhoneSnapshot ?? undefined,
+    customerPhone: row.customerPhoneSnapshot
+      ? formatLocalPhone(row.customerPhoneSnapshot)
+      : undefined,
     customerArea: row.customerAreaSnapshot,
     customerAddress: row.addressSnapshot,
     customerLatitude: row.customerLatitude ?? null,
@@ -246,7 +250,7 @@ export function mapOrder(id: string, row: FirestoreOrderDoc): Order {
     paymentStatus: row.paymentStatus ?? 'cod',
     status: row.status,
     courierName: row.courierName ?? undefined,
-    courierPhone: row.courierPhone ?? undefined,
+    courierPhone: row.courierPhone ? formatLocalPhone(row.courierPhone) : undefined,
     etaMinutes: row.etaMinutes ?? undefined,
     placedAt: row.placedAt,
     deliveredAt: row.deliveredAt ?? null,
@@ -289,13 +293,15 @@ export function mapCustomer(
     id,
     firebaseUid: row.firebaseUid,
     name: row.fullName,
-    phone: row.phone ?? 'غير مسجل',
+    phone: formatLocalPhone(row.phone) || 'غير مسجل',
     email: sanitizePublicEmail(row.email),
     role: row.role,
     status: row.isActive ? 'active' : 'suspended',
     isActive: row.isActive,
     avatarKey: row.avatarUrl ?? 'avatar-ahmed',
     area: row.area || 'الإسكندرية',
+    storeName: row.storeName ?? null,
+    manualAddress: row.manualAddress ?? null,
     latitude: row.latitude ?? null,
     longitude: row.longitude ?? null,
     ordersCount: userOrders.length,

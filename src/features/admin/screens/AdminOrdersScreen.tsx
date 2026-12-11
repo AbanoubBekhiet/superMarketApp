@@ -1,6 +1,6 @@
 import { FlashList } from '@shopify/flash-list';
 import { Image } from 'expo-image';
-import { ChevronDown, ChevronUp } from 'lucide-react-native';
+import { ChevronDown, ChevronUp, Pencil } from 'lucide-react-native';
 import { useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -12,7 +12,12 @@ import { ScreenHeader } from '@/components/ui/ScreenHeader';
 import { EmptyState, ErrorState, ListSkeleton } from '@/components/ui/StateViews';
 import { STRINGS } from '@/constants/strings';
 import { CustomerContactActions } from '@/features/admin/components/CustomerContactActions';
-import { useOrders, useUpdateOrderStatus } from '@/features/orders/hooks/useOrders';
+import { OrderItemsEditorModal } from '@/features/orders/components/OrderItemsEditorModal';
+import {
+  useOrders,
+  useStaffUpdateOrderItems,
+  useUpdateOrderStatus,
+} from '@/features/orders/hooks/useOrders';
 import { useAppSettings } from '@/features/profile/hooks/useProfile';
 import { formatCurrency, formatDateTime, formatNumber } from '@/lib/format';
 import { useResolvedGeoAddress } from '@/lib/geocoding';
@@ -42,11 +47,13 @@ function ExpandedOrderDetails({
   currentFreeThreshold,
   isUpdating,
   onStatusChange,
+  onEditItems,
 }: {
   order: Order;
   currentFreeThreshold: number;
   isUpdating: boolean;
   onStatusChange: (orderId: string, nextStatus: OrderStatus) => void;
+  onEditItems: (order: Order) => void;
 }) {
   const { address: resolvedOrderAddress, coordsText: orderCoordsText } = useResolvedGeoAddress({
     latitude: order.customerLatitude,
@@ -189,6 +196,15 @@ function ExpandedOrderDetails({
           ))}
         </View>
       </View>
+
+      {order.status !== 'delivered' && order.status !== 'cancelled' ? (
+        <Button variant="mint-outline" size="md" onPress={() => onEditItems(order)}>
+          <Pencil size={15} color={colors.primary} />
+          <Text className="font-label-bold text-label-md text-primary">
+            تعديل أصناف وكميات الطلب
+          </Text>
+        </Button>
+      ) : null}
     </View>
   );
 }
@@ -196,6 +212,7 @@ function ExpandedOrderDetails({
 export function AdminOrdersScreen() {
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
   const showToast = useUiStore((s) => s.showToast);
 
   const { data: allOrders = [] } = useOrders({ status: 'all' });
@@ -207,6 +224,7 @@ export function AdminOrdersScreen() {
   } = useOrders({ status: statusFilter });
   const { data: settings = [] } = useAppSettings();
   const { mutateAsync: updateStatus, isPending: isUpdating } = useUpdateOrderStatus();
+  const { mutateAsync: saveOrderItems, isPending: isSavingItems } = useStaffUpdateOrderItems();
 
   const currentFreeThreshold =
     Number(settings.find((s) => s.key === 'free_delivery_threshold')?.value ?? '450') || 0;
@@ -336,6 +354,7 @@ export function AdminOrdersScreen() {
                     currentFreeThreshold={currentFreeThreshold}
                     isUpdating={isUpdating}
                     onStatusChange={handleStatusChange}
+                    onEditItems={(target) => setEditingOrder(target)}
                   />
                 ) : null}
               </Card>
@@ -343,6 +362,25 @@ export function AdminOrdersScreen() {
           }}
         />
       )}
+
+      {editingOrder ? (
+        <OrderItemsEditorModal
+          order={editingOrder}
+          mode="staff"
+          isSaving={isSavingItems}
+          onClose={() => setEditingOrder(null)}
+          onSave={async (nextItems) => {
+            try {
+              await saveOrderItems({ orderId: editingOrder.id, items: nextItems });
+              showToast('تم تعديل الطلب وإرسال إشعار للعميل');
+              setEditingOrder(null);
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : STRINGS.common.errorMessage;
+              showToast(msg || STRINGS.common.errorMessage, 'error');
+            }
+          }}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }

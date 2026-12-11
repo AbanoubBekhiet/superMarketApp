@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import {
@@ -10,11 +11,13 @@ import {
   MapPin,
   MessageCircle,
   Phone,
+  Store,
   X,
 } from 'lucide-react-native';
 import { useState } from 'react';
 import { Linking, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AreaSelectField } from '@/components/ui/AreaSelectField';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
@@ -26,6 +29,7 @@ import { updateProfileInfo } from '@/features/profile/api/profileApi';
 import { AddressPickerModal } from '@/features/profile/components/AddressPickerModal';
 import { NotificationCardItem } from '@/features/profile/components/NotificationCardItem';
 import {
+  profileKeys,
   useAddresses,
   useAppSettings,
   useFavoriteIds,
@@ -33,6 +37,7 @@ import {
 } from '@/features/profile/hooks/useProfile';
 import { formatCurrency } from '@/lib/format';
 import { getLocalImage } from '@/lib/images';
+import { formatLocalPhone, isValidPhoneNumber, normalizeStoredPhone } from '@/lib/phoneAuth';
 import { useAuthStore } from '@/store/authStore';
 import { useCartStore } from '@/store/cartStore';
 import { useUiStore } from '@/store/uiStore';
@@ -61,28 +66,73 @@ export function ProfileScreen() {
   const favoriteIds = favsLoaded ? remoteFavIds : localFavIds;
   const { data: settings = [] } = useAppSettings();
   const showToast = useUiStore((s) => s.showToast);
+  const qc = useQueryClient();
 
   const { data: addresses = [] } = useAddresses();
   const { data: products = [] } = useProducts();
   const { data: notifications = [] } = useNotifications();
 
+  const primaryAddress = addresses.find((a) => a.isDefault) ?? addresses[0];
   const [modal, setModal] = useState<ActiveModal>(null);
   const [editName, setEditName] = useState(user?.name ?? '');
-  const [editPhone, setEditPhone] = useState(user?.phone ?? '');
+  const [editPhone, setEditPhone] = useState(formatLocalPhone(user?.phone));
+  const [editStoreName, setEditStoreName] = useState(user?.storeName ?? '');
+  const [editArea, setEditArea] = useState(user?.area ?? primaryAddress?.area ?? '');
+  const [editManualAddress, setEditManualAddress] = useState(
+    user?.manualAddress ?? primaryAddress?.street ?? '',
+  );
+  const [savingProfile, setSavingProfile] = useState(false);
 
   const favoriteProducts = products.filter((p) => favoriteIds.includes(p.id));
-  const supportPhone =
-    settings.find((s) => s.key === 'support_phone')?.value ?? '+20 102 458 9120';
+  const rawSupportPhone =
+    settings.find((s) => s.key === 'support_phone')?.value ?? '01024589120';
+  const supportPhone = formatLocalPhone(rawSupportPhone) || '01024589120';
+
+  const openEditProfileModal = () => {
+    setEditName(user?.name ?? '');
+    setEditPhone(formatLocalPhone(user?.phone));
+    setEditStoreName(user?.storeName ?? '');
+    setEditArea(user?.area ?? primaryAddress?.area ?? '');
+    setEditManualAddress(user?.manualAddress ?? primaryAddress?.street ?? '');
+    setModal('edit');
+  };
 
   const handleSaveProfile = async () => {
-    if (!editName.trim()) return;
-    await updateProfileInfo({
-      fullName: editName.trim(),
-      phone: editPhone.trim() || undefined,
-    });
-    await updateUser({ name: editName.trim(), phone: editPhone.trim() });
-    showToast(STRINGS.profile.updatedSuccess);
-    setModal(null);
+    if (!editName.trim()) {
+      showToast(STRINGS.common.requiredField, 'error');
+      return;
+    }
+    if (editPhone.trim() && !isValidPhoneNumber(editPhone.trim())) {
+      showToast(STRINGS.auth.validation.phoneInvalid, 'error');
+      return;
+    }
+    const nextPhone = editPhone.trim()
+      ? normalizeStoredPhone(editPhone.trim())
+      : formatLocalPhone(user?.phone);
+    setSavingProfile(true);
+    try {
+      await updateProfileInfo({
+        fullName: editName.trim(),
+        phone: nextPhone || undefined,
+        area: editArea.trim() || undefined,
+        storeName: editStoreName.trim() || null,
+        manualAddress: editManualAddress.trim() || null,
+      });
+      await updateUser({
+        name: editName.trim(),
+        phone: nextPhone || user?.phone,
+        area: editArea.trim() || user?.area,
+        storeName: editStoreName.trim() || null,
+        manualAddress: editManualAddress.trim() || null,
+      });
+      void qc.invalidateQueries({ queryKey: profileKeys.addresses });
+      showToast(STRINGS.profile.updatedSuccess);
+      setModal(null);
+    } catch {
+      showToast(STRINGS.common.errorMessage, 'error');
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   const handleLogout = async () => {
@@ -121,11 +171,7 @@ export function ProfileScreen() {
       key: 'personal',
       title: STRINGS.profile.personalInfo,
       Icon: BadgeCheck,
-      onPress: () => {
-        setEditName(user?.name ?? 'أحمد المنصوري');
-        setEditPhone(user?.phone ?? '+20 102 458 9120');
-        setModal('edit');
-      },
+      onPress: openEditProfileModal,
     },
     {
       key: 'addresses',
@@ -179,13 +225,21 @@ export function ProfileScreen() {
             />
             <View className="flex-1 min-w-0 gap-xs">
               <Text className="font-headline text-title-lg text-on-surface text-right" numberOfLines={1}>
-                {user?.name ?? 'أحمد المنصوري'}
+                {user?.name ?? 'عميل طازج'}
               </Text>
+              {user?.storeName ? (
+                <View className="flex-row items-center gap-xs">
+                  <Store size={13} color={colors.primary} />
+                  <Text className="font-label text-body-sm text-primary text-right" numberOfLines={1}>
+                    {user.storeName}
+                  </Text>
+                </View>
+              ) : null}
               <Text
                 className="font-body text-body-md text-on-surface-muted text-right"
                 style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}
               >
-                {user?.phone ?? '+20 102 458 9120'}
+                {formatLocalPhone(user?.phone) || '01024589120'}
               </Text>
             </View>
           </View>
@@ -194,11 +248,7 @@ export function ProfileScreen() {
             variant="mint"
             size="sm"
             label={STRINGS.profile.editButton}
-            onPress={() => {
-              setEditName(user?.name ?? 'أحمد المنصوري');
-              setEditPhone(user?.phone ?? '+20 102 458 9120');
-              setModal('edit');
-            }}
+            onPress={openEditProfileModal}
           />
         </Card>
 
@@ -282,7 +332,11 @@ export function ProfileScreen() {
             </View>
 
             {modal === 'edit' ? (
-              <View className="gap-md">
+              <ScrollView
+                contentContainerClassName="gap-md pb-sm"
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
                 <Input
                   label={STRINGS.auth.nameLabel}
                   value={editName}
@@ -294,13 +348,32 @@ export function ProfileScreen() {
                   onChangeText={setEditPhone}
                   keyboardType="phone-pad"
                 />
+                <Input
+                  label="اسم المحل"
+                  placeholder="مثال: سوبر ماركت النور"
+                  value={editStoreName}
+                  onChangeText={setEditStoreName}
+                />
+                <AreaSelectField
+                  label="المنطقة"
+                  placeholder="اختر المنطقة"
+                  value={editArea}
+                  onChange={setEditArea}
+                />
+                <Input
+                  label="العنوان المكتوب بالإيد"
+                  placeholder="الشارع، رقم العمارة، علامة مميزة"
+                  value={editManualAddress}
+                  onChangeText={setEditManualAddress}
+                />
                 <Button
                   variant="primary"
                   size="lg"
+                  isLoading={savingProfile}
                   label={STRINGS.common.save}
                   onPress={handleSaveProfile}
                 />
-              </View>
+              </ScrollView>
             ) : null}
 
             {modal === 'favorites' ? (

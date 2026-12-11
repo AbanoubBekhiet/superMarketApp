@@ -5,7 +5,13 @@ import {
 } from 'firebase/auth';
 import { addDoc, collection, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { dispatchCustomerStaffAlertPush, registerDevicePushToken } from '@/lib/notifications';
-import { normalizePhoneNumber, phoneToAuthEmail, sanitizePublicEmail } from '@/lib/phoneAuth';
+import {
+  formatLocalPhone,
+  normalizePhoneNumber,
+  normalizeStoredPhone,
+  phoneToAuthEmail,
+  sanitizePublicEmail,
+} from '@/lib/phoneAuth';
 import { firebaseAuth, firestoreDb } from '@/services/firebase/app';
 import type { FirestoreUserDoc } from '@/services/firebase/mappers';
 import type { AuthSession, UserRole } from '@/types/domain';
@@ -54,6 +60,7 @@ function mapFirebaseAuthError(error: unknown): Error {
 export async function loginMobile(payload: LoginPayload): Promise<AuthSession> {
   try {
     const normalizedPhone = normalizePhoneNumber(payload.phone);
+    const storedPhone = normalizeStoredPhone(payload.phone);
     const authEmail = phoneToAuthEmail(normalizedPhone);
     const credential = await signInWithEmailAndPassword(firebaseAuth, authEmail, payload.password);
     const uid = credential.user.uid;
@@ -67,7 +74,7 @@ export async function loginMobile(payload: LoginPayload): Promise<AuthSession> {
       profile = {
         firebaseUid: uid,
         fullName: credential.user.displayName ?? 'عميل طازج',
-        phone: normalizedPhone,
+        phone: storedPhone,
         email: null,
         avatarUrl: 'avatar-ahmed',
         role: 'customer',
@@ -98,13 +105,15 @@ export async function loginMobile(payload: LoginPayload): Promise<AuthSession> {
         id: uid,
         firebaseUid: uid,
         name: profile.fullName,
-        phone: profile.phone ?? normalizedPhone,
+        phone: formatLocalPhone(profile.phone ?? storedPhone),
         email: sanitizePublicEmail(profile.email ?? credential.user.email),
         role: profile.role,
         status: 'active',
         isActive: true,
         avatarKey: profile.avatarUrl ?? 'avatar-ahmed',
         area: profile.area ?? 'الإسكندرية',
+        storeName: profile.storeName ?? null,
+        manualAddress: profile.manualAddress ?? null,
         latitude: profile.latitude ?? null,
         longitude: profile.longitude ?? null,
         ordersCount: 0,
@@ -119,8 +128,8 @@ export async function loginMobile(payload: LoginPayload): Promise<AuthSession> {
 
 export async function registerMobile(payload: RegisterPayload): Promise<AuthSession> {
   try {
-    const normalizedPhone = normalizePhoneNumber(payload.phone);
-    const authEmail = phoneToAuthEmail(normalizedPhone);
+    const storedPhone = normalizeStoredPhone(payload.phone);
+    const authEmail = phoneToAuthEmail(payload.phone);
     const credential = await createUserWithEmailAndPassword(
       firebaseAuth,
       authEmail,
@@ -137,12 +146,14 @@ export async function registerMobile(payload: RegisterPayload): Promise<AuthSess
       id: uid,
       firebaseUid: uid,
       fullName,
-      phone: normalizedPhone,
+      phone: storedPhone,
       email: null,
       avatarUrl: 'avatar-ahmed',
       role: 'customer',
       isActive: true,
       area,
+      storeName: null,
+      manualAddress: street,
       latitude,
       longitude,
       deletedAt: null,
@@ -170,7 +181,7 @@ export async function registerMobile(payload: RegisterPayload): Promise<AuthSess
       userId: null,
       targetRole: 'staff',
       title: 'تسجيل عميل جديد',
-      body: `انضم العميل "${fullName}" (برقم ${normalizedPhone}) للتطبيق بنجاح.`,
+      body: `انضم العميل "${fullName}" (برقم ${storedPhone}) للتطبيق بنجاح.`,
       type: 'admin_alert',
       dataPayload: JSON.stringify({ customerId: uid, kind: 'new_customer' }),
       isRead: false,
@@ -187,13 +198,15 @@ export async function registerMobile(payload: RegisterPayload): Promise<AuthSess
         id: uid,
         firebaseUid: uid,
         name: fullName,
-        phone: normalizedPhone,
+        phone: storedPhone,
         email: '',
         role: 'customer',
         status: 'active',
         isActive: true,
         avatarKey: 'avatar-ahmed',
         area,
+        storeName: null,
+        manualAddress: street,
         latitude,
         longitude,
         ordersCount: 0,

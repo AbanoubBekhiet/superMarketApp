@@ -8,12 +8,15 @@ import {
   addAddress,
   addVehicle,
   createBanner,
+  createServiceArea,
   deleteBanner,
+  deleteServiceArea,
   fetchActiveBanners,
   fetchAddresses,
   fetchAppSettings,
   fetchFavoriteIds,
   fetchNotifications,
+  fetchServiceAreas,
   fetchVehicles,
   markAllNotificationsRead,
   removeVehicle,
@@ -21,6 +24,7 @@ import {
   setDefaultVehicle,
   toggleFavoriteRemote,
   updateAppSetting,
+  updateServiceArea,
 } from '../api/profileApi';
 
 export const profileKeys = {
@@ -30,6 +34,7 @@ export const profileKeys = {
   notifications: ['notifications'] as const,
   banners: ['banners'] as const,
   settings: ['app-settings'] as const,
+  areas: ['service-areas'] as const,
 };
 
 export function useAddresses() {
@@ -231,5 +236,36 @@ export function useDeleteBanner() {
   return useMutation({
     mutationFn: (id: string) => deleteBanner(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: profileKeys.banners }),
+  });
+}
+
+export function useServiceAreas() {
+  return useQuery({
+    queryKey: profileKeys.areas,
+    queryFn: fetchServiceAreas,
+  });
+}
+
+export function useCreateServiceArea() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: createServiceArea,
+    onSuccess: () => qc.invalidateQueries({ queryKey: profileKeys.areas }),
+  });
+}
+
+export function useUpdateServiceArea() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: updateServiceArea,
+    onSuccess: () => qc.invalidateQueries({ queryKey: profileKeys.areas }),
+  });
+}
+
+export function useDeleteServiceArea() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (areaId: string) => deleteServiceArea(areaId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: profileKeys.areas }),
   });
 }

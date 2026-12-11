@@ -234,7 +234,7 @@ export const STRINGS = {
     activeCartsNavSubtitle: 'متابعة السلات الحالية والتواصل مع العملاء',
     storeSettingsTitle: 'إعدادات المتجر والدعم الفني',
     supportPhoneLabel: 'رقم الدعم الفني (واتساب ومكالمات)',
-    supportPhonePlaceholder: '+20 102 458 9120',
+    supportPhonePlaceholder: '01024589120',
     supportPhoneSaved: 'تم حفظ رقم الدعم الفني بنجاح',
     bannersTitle: 'البانرات والعروض الرئيسية',
     bannerTagPlaceholder: 'عرض خاص',

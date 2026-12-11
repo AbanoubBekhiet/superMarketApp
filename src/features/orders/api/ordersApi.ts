@@ -14,6 +14,7 @@ import {
   dispatchCustomerStaffAlertPush,
   dispatchStaffOneSignalPush,
 } from '@/lib/notifications';
+import { formatLocalPhone } from '@/lib/phoneAuth';
 import { firebaseAuth, firestoreDb } from '@/services/firebase/app';
 import {
   mapOrder,
@@ -21,7 +22,7 @@ import {
   type FirestoreProductDoc,
 } from '@/services/firebase/mappers';
 import { useAuthStore } from '@/store/authStore';
-import type { DeliveryTimeSlot, Order, OrderStatus, PaymentMethod } from '@/types/domain';
+import type { DeliveryTimeSlot, Order, OrderItem, OrderStatus, PaymentMethod } from '@/types/domain';
 
 export interface CreateOrderItemInput {
   productId: string;
@@ -96,7 +97,7 @@ export async function fetchOrders(
           const primaryAddr = addrs.find((a) => a.isDefault) ?? addrs[0];
           return {
             customerId,
-            phone: uData?.phone?.trim() || undefined,
+            phone: formatLocalPhone(uData?.phone) || undefined,
             latitude: primaryAddr?.latitude ?? uData?.latitude ?? null,
             longitude: primaryAddr?.longitude ?? uData?.longitude ?? null,
           };
@@ -126,13 +127,14 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
   const authUser = useAuthStore.getState().user;
   const uid = firebaseAuth.currentUser?.uid ?? authUser?.id;
   const customerName = authUser?.name ?? 'عميل طازج';
-  const customerPhone = authUser?.phone?.trim() || null;
+  const customerPhone = formatLocalPhone(authUser?.phone) || null;
   if (!uid) throw new Error('يرجى تسجيل الدخول أولاً');
   if (payload.items.length === 0) throw new Error('السلة فارغة');
 
-  // Pre-fetch settings and coupon info
-  const [settingsSnap, couponsSnap] = await Promise.all([
+  // Pre-fetch settings, areas and coupon info
+  const [settingsSnap, areasSnap, couponsSnap] = await Promise.all([
     getDocs(collection(firestoreDb, 'appSettings')),
+    getDocs(collection(firestoreDb, 'areas')),
     payload.couponCode
       ? getDocs(
           query(
@@ -142,6 +144,33 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
         )
       : Promise.resolve(null),
   ]);
+
+  const cleanCustomerArea = payload.customerArea.trim();
+  const matchedAreaDoc = areasSnap.docs
+    .map(
+      (d) =>
+        d.data() as {
+          name?: string;
+          minItemsCount?: number;
+          minOrderTotal?: number;
+          isActive?: boolean;
+          deletedAt?: string | null;
+        },
+    )
+    .find(
+      (a) =>
+        !a.deletedAt &&
+        a.isActive !== false &&
+        (a.name ?? '').trim() === cleanCustomerArea,
+    );
+  const minAreaItemsCount = Math.max(0, Math.floor(Number(matchedAreaDoc?.minItemsCount ?? 0) || 0));
+  const minAreaOrderTotal = Math.max(0, Number(matchedAreaDoc?.minOrderTotal ?? 0) || 0);
+
+  if (minAreaItemsCount > 0 && payload.items.length < minAreaItemsCount) {
+    throw new Error(
+      `الحد الأدنى لعدد الأصناف لمنطقة ${cleanCustomerArea} هو ${minAreaItemsCount} صنف`,
+    );
+  }
 
   const settingsMap = new Map<string, string>();
   settingsSnap.docs.forEach((d) => {
@@ -229,6 +258,11 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
     }
 
     const total = Number(Math.max(0, subtotal + deliveryFee - discount).toFixed(2));
+    if (minAreaOrderTotal > 0 && total < minAreaOrderTotal) {
+      throw new Error(
+        `الحد الأدنى لإجمالي الفاتورة لمنطقة ${cleanCustomerArea} هو ${minAreaOrderTotal} ج.م`,
+      );
+    }
 
     tx.set(counterRef, { lastNumber: orderNumber }, { merge: true });
 
@@ -373,4 +407,274 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus): P
     deliveredAt: status === 'delivered' ? now : (current.deliveredAt ?? null),
     statusHistory: nextHistory,
   });
+}
+
+export async function staffUpdateOrderItems(
+  orderId: string,
+  items: OrderItem[],
+): Promise<Order> {
+  const sanitized = items
+    .filter((i) => i.productId && i.quantity > 0)
+    .map((i) => ({
+      productId: i.productId,
+      name: i.name,
+      unitLabel: i.unitLabel || 'عبوة',
+      unitPrice: Number(i.unitPrice) || 0,
+      quantity: Math.max(1, Math.floor(i.quantity)),
+      lineTotal: Number(
+        ((Number(i.unitPrice) || 0) * Math.max(1, Math.floor(i.quantity))).toFixed(2),
+      ),
+      imageKey: i.imageKey || 'local://logo',
+    }));
+  if (sanitized.length === 0) {
+    throw new Error('يجب أن يحتوي الطلب على منتج واحد على الأقل');
+  }
+
+  const orderRef = doc(firestoreDb, 'orders', orderId);
+  const [snap, settingsSnap] = await Promise.all([
+    getDoc(orderRef),
+    getDocs(collection(firestoreDb, 'appSettings')),
+  ]);
+  if (!snap.exists()) throw new Error('الطلب غير موجود');
+
+  const current = snap.data() as FirestoreOrderDoc;
+  const settingsMap = new Map<string, string>();
+  settingsSnap.docs.forEach((d) => {
+    const s = d.data() as { key?: string; value?: string };
+    if (s.key) settingsMap.set(s.key, s.value ?? '');
+  });
+
+  const baseDeliveryFee = Number(settingsMap.get('delivery_fee') ?? '20') || 20;
+  const freeThreshold =
+    current.freeDeliveryThreshold ??
+    (Number(settingsMap.get('free_delivery_threshold') ?? '450') || 0);
+  const subtotal = Number(sanitized.reduce((sum, i) => sum + i.lineTotal, 0).toFixed(2));
+  const deliveryFee = freeThreshold > 0 && subtotal >= freeThreshold ? 0 : baseDeliveryFee;
+  const discount = Number(Math.min(current.discount ?? 0, subtotal).toFixed(2));
+  const total = Number(Math.max(0, subtotal + deliveryFee - discount).toFixed(2));
+  const now = new Date().toISOString();
+  const actorName = useAuthStore.getState().user?.name ?? 'الإدارة';
+
+  const nextHistory = [
+    ...(current.statusHistory ?? []),
+    {
+      id: `hist-${Date.now()}`,
+      fromStatus: current.status,
+      toStatus: current.status,
+      note: 'تم تعديل أصناف/كميات الطلب بواسطة الإدارة',
+      changedByName: actorName,
+      createdAt: now,
+    },
+  ];
+
+  await updateDoc(orderRef, {
+    items: sanitized,
+    subtotal,
+    deliveryFee,
+    freeDeliveryThreshold: freeThreshold,
+    discount,
+    total,
+    statusHistory: nextHistory,
+    updatedAt: now,
+  });
+
+  const formattedTotal = new Intl.NumberFormat('ar-EG', {
+    numberingSystem: 'latn',
+    maximumFractionDigits: 2,
+  }).format(total);
+
+  if (current.userId) {
+    const title = 'تم تعديل طلبك';
+    const body = `تم تعديل الأصناف أو الكميات في طلبك رقم ${current.code} ليصبح الإجمالي ${formattedTotal} ج.م.`;
+    await addDoc(collection(firestoreDb, 'notifications'), {
+      userId: current.userId,
+      targetRole: null,
+      title,
+      body,
+      type: 'order_update',
+      dataPayload: JSON.stringify({ orderId, status: current.status, kind: 'order_edited' }),
+      isRead: false,
+      createdAt: now,
+    }).catch(() => undefined);
+
+    void dispatchStaffOneSignalPush({
+      title,
+      body,
+      externalIds: [current.userId],
+      data: { orderId, status: current.status, kind: 'order_edited' },
+    });
+  }
+
+  return mapOrder(orderId, {
+    ...current,
+    items: sanitized,
+    subtotal,
+    deliveryFee,
+    freeDeliveryThreshold: freeThreshold,
+    discount,
+    total,
+    statusHistory: nextHistory,
+  });
+}
+
+export async function customerUpdateOrderItems(
+  orderId: string,
+  items: { productId: string; quantity: number }[],
+): Promise<Order> {
+  const authUser = useAuthStore.getState().user;
+  const uid = firebaseAuth.currentUser?.uid ?? authUser?.id;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً');
+
+  const cleanedInputs = items
+    .filter((i) => i.productId && i.quantity > 0)
+    .map((i) => ({ productId: i.productId, quantity: Math.max(1, Math.floor(i.quantity)) }));
+  if (cleanedInputs.length === 0) {
+    throw new Error('يجب أن يحتوي الطلب على منتج واحد على الأقل');
+  }
+
+  const [settingsSnap, areasSnap] = await Promise.all([
+    getDocs(collection(firestoreDb, 'appSettings')),
+    getDocs(collection(firestoreDb, 'areas')),
+  ]);
+
+  const settingsMap = new Map<string, string>();
+  settingsSnap.docs.forEach((d) => {
+    const s = d.data() as { key?: string; value?: string };
+    if (s.key) settingsMap.set(s.key, s.value ?? '');
+  });
+  const baseDeliveryFee = Number(settingsMap.get('delivery_fee') ?? '20') || 20;
+  const defaultFreeThreshold = Number(settingsMap.get('free_delivery_threshold') ?? '450') || 0;
+
+  const orderRef = doc(firestoreDb, 'orders', orderId);
+  const now = new Date().toISOString();
+
+  const updatedDoc = await runTransaction(firestoreDb, async (tx) => {
+    const orderSnap = await tx.get(orderRef);
+    if (!orderSnap.exists()) throw new Error('الطلب غير موجود');
+
+    const current = orderSnap.data() as FirestoreOrderDoc;
+    if (current.userId !== uid) {
+      throw new Error('غير مصرح بتعديل هذا الطلب');
+    }
+    if (current.status !== 'pending' && current.status !== 'processing') {
+      throw new Error('لا يمكن تعديل الطلب بعد خروجه للتوصيل أو تسليمه');
+    }
+
+    const cleanArea = (current.customerAreaSnapshot ?? '').trim();
+    const matchedArea = areasSnap.docs
+      .map(
+        (d) =>
+          d.data() as {
+            name?: string;
+            minItemsCount?: number;
+            minOrderTotal?: number;
+            isActive?: boolean;
+            deletedAt?: string | null;
+          },
+      )
+      .find((a) => !a.deletedAt && a.isActive !== false && (a.name ?? '').trim() === cleanArea);
+    const minItems = Math.max(0, Math.floor(Number(matchedArea?.minItemsCount ?? 0) || 0));
+    const minTotal = Math.max(0, Number(matchedArea?.minOrderTotal ?? 0) || 0);
+
+    if (minItems > 0 && cleanedInputs.length < minItems) {
+      throw new Error(`الحد الأدنى لعدد الأصناف لمنطقة ${cleanArea} هو ${minItems} صنف`);
+    }
+
+    let subtotal = 0;
+    const resolvedItems: NonNullable<FirestoreOrderDoc['items']> = [];
+    for (const item of cleanedInputs) {
+      const prodSnap = await tx.get(doc(firestoreDb, 'products', item.productId));
+      if (!prodSnap.exists()) {
+        throw new Error('أحد المنتجات المختارة غير متوفر');
+      }
+      const p = prodSnap.data() as FirestoreProductDoc;
+      if (p.deletedAt || p.isActive === false) {
+        throw new Error(`المنتج "${p.name}" غير متاح حالياً`);
+      }
+      const unitPrice = p.salePrice ?? p.price;
+      const lineTotal = Number((unitPrice * item.quantity).toFixed(2));
+      subtotal += lineTotal;
+      resolvedItems.push({
+        productId: item.productId,
+        name: p.name,
+        unitLabel: p.unit ?? 'عبوة',
+        unitPrice,
+        quantity: item.quantity,
+        lineTotal,
+        imageKey: p.imageUrl ?? 'local://logo',
+      });
+    }
+
+    subtotal = Number(subtotal.toFixed(2));
+    const freeThreshold = current.freeDeliveryThreshold ?? defaultFreeThreshold;
+    const deliveryFee = freeThreshold > 0 && subtotal >= freeThreshold ? 0 : baseDeliveryFee;
+    const discount = Number(Math.min(current.discount ?? 0, subtotal).toFixed(2));
+    const total = Number(Math.max(0, subtotal + deliveryFee - discount).toFixed(2));
+
+    if (minTotal > 0 && total < minTotal) {
+      throw new Error(`الحد الأدنى لإجمالي الفاتورة لمنطقة ${cleanArea} هو ${minTotal} ج.م`);
+    }
+
+    const customerName = authUser?.name ?? current.customerNameSnapshot ?? 'عميل طازج';
+    const nextHistory = [
+      ...(current.statusHistory ?? []),
+      {
+        id: `hist-${Date.now()}`,
+        fromStatus: current.status,
+        toStatus: 'pending' as OrderStatus,
+        note: 'قام العميل بتعديل الطلب (بانتظار مراجعة وتأكيد الإدارة)',
+        changedByName: customerName,
+        createdAt: now,
+      },
+    ];
+
+    tx.update(orderRef, {
+      items: resolvedItems,
+      subtotal,
+      deliveryFee,
+      freeDeliveryThreshold: freeThreshold,
+      discount,
+      total,
+      status: 'pending',
+      statusHistory: nextHistory,
+      updatedAt: now,
+    });
+
+    return {
+      ...current,
+      customerNameSnapshot: customerName,
+      items: resolvedItems,
+      subtotal,
+      deliveryFee,
+      freeDeliveryThreshold: freeThreshold,
+      discount,
+      total,
+      status: 'pending' as OrderStatus,
+      statusHistory: nextHistory,
+    };
+  });
+
+  const formattedTotal = new Intl.NumberFormat('ar-EG', {
+    numberingSystem: 'latn',
+    maximumFractionDigits: 2,
+  }).format(updatedDoc.total);
+
+  await Promise.all([
+    addDoc(collection(firestoreDb, 'notifications'), {
+      userId: null,
+      targetRole: 'staff',
+      title: 'تم تعديل طلب من العميل',
+      body: `قام العميل "${updatedDoc.customerNameSnapshot}" بتعديل الطلب رقم ${updatedDoc.code} بقيمة ${formattedTotal} ج.م (بانتظار التأكيد).`,
+      type: 'admin_alert',
+      dataPayload: JSON.stringify({ orderId, kind: 'order_edited' }),
+      isRead: false,
+      createdAt: now,
+    }).catch(() => undefined),
+    dispatchCustomerStaffAlertPush({
+      kind: 'order_edited',
+      orderId,
+    }),
+  ]);
+
+  return mapOrder(orderId, updatedDoc);
 }

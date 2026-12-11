@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import {
@@ -6,17 +7,31 @@ import {
   saveUserCart,
   type CartOwnerMeta,
 } from '@/features/cart/api/cartApi';
+import { firestoreDb } from '@/services/firebase/app';
 import type { CartItem, DeliveryTimeSlot, PaymentMethod } from '@/types/domain';
 
 let pendingSyncQueue: Promise<void> = Promise.resolve();
+let inFlightWrites = 0;
+let activeCartUnsubscribe: (() => void) | null = null;
+
+function stopCartListener() {
+  if (activeCartUnsubscribe) {
+    activeCartUnsubscribe();
+    activeCartUnsubscribe = null;
+  }
+}
 
 function enqueueCartSave(owner: CartOwnerMeta | null, items: CartItem[]) {
   if (!owner?.userId) return;
   const snapshot = [...items];
   const ownerSnapshot = { ...owner };
+  inFlightWrites += 1;
   pendingSyncQueue = pendingSyncQueue
     .then(() => saveUserCart(ownerSnapshot, snapshot))
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .finally(() => {
+      inFlightWrites = Math.max(0, inFlightWrites - 1);
+    });
 }
 
 interface CartState {
@@ -111,7 +126,8 @@ export const useCartStore = create<CartState>()(
         enqueueCartSave(get().ownerMeta, []);
       },
 
-      clearSessionData: () =>
+      clearSessionData: () => {
+        stopCartListener();
         set({
           ownerUserId: null,
           ownerMeta: null,
@@ -120,7 +136,8 @@ export const useCartStore = create<CartState>()(
           promoCode: null,
           discountAmount: 0,
           selectedAddressId: '',
-        }),
+        });
+      },
 
       syncOwner: (owner) => {
         if (!owner?.userId) {
@@ -128,6 +145,7 @@ export const useCartStore = create<CartState>()(
           return;
         }
         if (get().ownerUserId !== owner.userId) {
+          stopCartListener();
           set({
             ownerUserId: owner.userId,
             ownerMeta: owner,
@@ -146,12 +164,29 @@ export const useCartStore = create<CartState>()(
         get().syncOwner(owner);
         try {
           const remoteItems = await fetchUserCart(owner.userId);
-          if (get().ownerUserId === owner.userId) {
+          if (get().ownerUserId === owner.userId && inFlightWrites === 0) {
             set({ items: remoteItems });
           }
         } catch {
           // Keep current state if offline
         }
+        stopCartListener();
+        activeCartUnsubscribe = onSnapshot(
+          doc(firestoreDb, 'carts', owner.userId),
+          (snap) => {
+            if (inFlightWrites > 0 || get().ownerUserId !== owner.userId) return;
+            const rawItems = snap.exists()
+              ? ((snap.data() as { items?: CartItem[] }).items ?? [])
+              : [];
+            const sanitized = Array.isArray(rawItems)
+              ? rawItems.filter((item) => item && item.productId && item.quantity > 0)
+              : [];
+            if (JSON.stringify(get().items) !== JSON.stringify(sanitized)) {
+              set({ items: sanitized });
+            }
+          },
+          () => undefined,
+        );
       },
 
       setPromoDiscount: (promoCode, discountAmount) => set({ promoCode, discountAmount }),

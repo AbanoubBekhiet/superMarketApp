@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   LocateFixed,
   Lock,
+  Map as MapIcon,
   MapPin,
   Phone,
   User as UserIcon,
@@ -21,11 +22,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { z } from 'zod';
+import { AreaSelectField } from '@/components/ui/AreaSelectField';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { STRINGS } from '@/constants/strings';
 import { useMobileRegister } from '@/features/auth/hooks/useAuth';
+import { MapLocationPickerModal } from '@/features/profile/components/MapLocationPickerModal';
 import { formatLatLngCoords, reverseGeocodeCoords } from '@/lib/geocoding';
 import { isValidPhoneNumber } from '@/lib/phoneAuth';
 import { useUiStore } from '@/store/uiStore';
@@ -49,6 +52,7 @@ export default function RegisterScreen() {
   const [detectedAddressText, setDetectedAddressText] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
+  const [mapOpen, setMapOpen] = useState(false);
 
   const {
     control,
@@ -191,15 +195,13 @@ export default function RegisterScreen() {
             <Controller
               control={control}
               name="area"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <Input
+              render={({ field: { onChange, value } }) => (
+                <AreaSelectField
                   label={STRINGS.auth.areaLabel}
                   placeholder={STRINGS.auth.areaPlaceholder}
                   value={value}
-                  onChangeText={onChange}
-                  onBlur={onBlur}
+                  onChange={onChange}
                   error={errors.area?.message}
-                  startIcon={<MapPin size={18} color={colors.onSurfaceSubtle} />}
                 />
               )}
             />
@@ -252,17 +254,33 @@ export default function RegisterScreen() {
                   </View>
                 </View>
 
-                <Button
-                  variant={coords ? 'mint-outline' : 'mint'}
-                  size="md"
-                  isLoading={locating}
-                  onPress={handleDetectLocation}
-                >
-                  <LocateFixed size={16} color={colors.primary} />
-                  <Text className="font-label-bold text-label-md text-primary">
-                    {locating ? STRINGS.auth.detectingLocation : STRINGS.auth.detectLocationBtn}
-                  </Text>
-                </Button>
+                <View className="flex-row gap-sm">
+                  <View className="flex-1">
+                    <Button
+                      variant={coords ? 'mint-outline' : 'mint'}
+                      size="md"
+                      isLoading={locating}
+                      onPress={handleDetectLocation}
+                    >
+                      <LocateFixed size={15} color={colors.primary} />
+                      <Text className="font-label-bold text-label-sm text-primary">
+                        {locating ? STRINGS.auth.detectingLocation : 'موقعي الحالي'}
+                      </Text>
+                    </Button>
+                  </View>
+                  <View className="flex-1">
+                    <Button
+                      variant="mint"
+                      size="md"
+                      onPress={() => setMapOpen(true)}
+                    >
+                      <MapIcon size={15} color={colors.primary} />
+                      <Text className="font-label-bold text-label-sm text-on-mint-surface">
+                        من الخريطة
+                      </Text>
+                    </Button>
+                  </View>
+                </View>
               </View>
               {locationError ? (
                 <Text className="font-body text-body-sm text-error text-right">
@@ -312,6 +330,26 @@ export default function RegisterScreen() {
           </Card>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <MapLocationPickerModal
+        visible={mapOpen}
+        initialLatitude={coords?.latitude}
+        initialLongitude={coords?.longitude}
+        onClose={() => setMapOpen(false)}
+        onConfirm={({ latitude, longitude, street: pickedStreet, area: pickedArea }) => {
+          setCoords({ latitude, longitude });
+          setLocationError(null);
+          if (pickedStreet) {
+            setValue('street', pickedStreet, { shouldValidate: true });
+            setDetectedAddressText(
+              pickedArea ? `${pickedStreet}، ${pickedArea}` : pickedStreet,
+            );
+          } else {
+            setDetectedAddressText(formatLatLngCoords(latitude, longitude));
+          }
+          showToast(STRINGS.auth.locationDetected);
+        }}
+      />
     </SafeAreaView>
   );
 }

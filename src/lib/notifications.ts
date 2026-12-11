@@ -5,9 +5,14 @@ import { LogBox, Platform } from 'react-native';
 import { env } from '@/lib/env';
 import { firebaseAuth } from '@/services/firebase/app';
 import { oneSignalService } from '@/services/onesignal/client';
-import { useAuthStore } from '@/store/authStore';
+import type { UserRole } from '@/types/domain';
 
 let expoNotificationsConfigured = false;
+let roleResolver: (() => UserRole | undefined) | null = null;
+
+export function setNotificationRoleResolver(resolver: () => UserRole | undefined): void {
+  roleResolver = resolver;
+}
 
 export function configureNotifications(): void {
   if (Platform.OS === 'web') return;
@@ -28,14 +33,19 @@ export function configureNotifications(): void {
   if (Platform.OS === 'android') {
     void Notifications.setNotificationChannelAsync('default', {
       name: 'إشعارات طازج',
-      importance: 7 as Notifications.AndroidImportance, // AndroidImportance.MAX
+      importance: 7 as Notifications.AndroidImportance,
       vibrationPattern: [0, 250, 250, 250],
+      sound: 'default',
+      enableVibrate: true,
+      enableLights: true,
+      bypassDnd: true,
+      lockscreenVisibility: 1 as Notifications.AndroidNotificationVisibility,
     }).catch(() => undefined);
   }
 }
 
 function handleNotificationRoute(data?: Record<string, unknown>): void {
-  const role = useAuthStore.getState().user?.role;
+  const role = roleResolver?.();
   const isStaff = role === 'admin' || role === 'sub_admin';
   const orderId = data?.orderId;
 
@@ -44,7 +54,7 @@ function handleNotificationRoute(data?: Record<string, unknown>): void {
     return;
   }
 
-  if (isStaff && (data?.kind === 'new_order' || typeof orderId === 'string')) {
+  if (isStaff && (data?.kind === 'new_order' || data?.kind === 'order_edited' || typeof orderId === 'string')) {
     router.push('/(admin)/orders');
     return;
   }
@@ -144,7 +154,8 @@ export async function presentLocalNotification(
       content: {
         title,
         body,
-        sound: true,
+        sound: 'default',
+        priority: Notifications.AndroidNotificationPriority.MAX,
         data: parsedData,
       },
       trigger: null,
@@ -155,7 +166,7 @@ export async function presentLocalNotification(
 }
 
 export async function dispatchCustomerStaffAlertPush(params: {
-  kind: 'new_customer' | 'new_order';
+  kind: 'new_customer' | 'new_order' | 'order_edited';
   orderId?: string;
   idToken?: string;
 }): Promise<void> {

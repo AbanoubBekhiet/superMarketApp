@@ -1,6 +1,6 @@
 import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
-import { RotateCcw } from 'lucide-react-native';
+import { Pencil, RotateCcw } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,8 +10,12 @@ import { Card } from '@/components/ui/Card';
 import { ScreenHeader } from '@/components/ui/ScreenHeader';
 import { EmptyState, ErrorState, ListSkeleton } from '@/components/ui/StateViews';
 import { STRINGS } from '@/constants/strings';
+import { OrderItemsEditorModal } from '@/features/orders/components/OrderItemsEditorModal';
 import { OrderProgressTracker } from '@/features/orders/components/OrderProgressTracker';
-import { useOrders } from '@/features/orders/hooks/useOrders';
+import {
+  useCustomerUpdateOrderItems,
+  useOrders,
+} from '@/features/orders/hooks/useOrders';
 import { useAppSettings } from '@/features/profile/hooks/useProfile';
 import { formatCurrency, formatNumber, formatShortDate } from '@/lib/format';
 import { useAuthStore } from '@/store/authStore';
@@ -26,6 +30,7 @@ export function OrdersScreen() {
   const showToast = useUiStore((s) => s.showToast);
 
   const [activeTab, setActiveTab] = useState<'active' | 'past'>('active');
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
 
   const {
     data: orders = [],
@@ -33,6 +38,8 @@ export function OrdersScreen() {
     isError,
     refetch,
   } = useOrders({ customerId: user?.id });
+  const { mutateAsync: updateCustomerOrder, isPending: isSavingEdit } =
+    useCustomerUpdateOrderItems();
   const { data: settings = [] } = useAppSettings();
   const currentFreeThreshold = Number(
     settings.find((s) => s.key === 'free_delivery_threshold')?.value ?? '450',
@@ -77,6 +84,7 @@ export function OrdersScreen() {
           : `رسوم التوصيل ${formatCurrency(order.deliveryFee)}`;
 
     if (activeTab === 'active') {
+      const canCustomerEdit = order.status === 'pending' || order.status === 'processing';
       return (
         <Card className="gap-base mb-md">
           <View className="flex-row items-center justify-between gap-sm pb-sm border-b border-outline-subtle">
@@ -115,6 +123,19 @@ export function OrdersScreen() {
           </View>
 
           <OrderProgressTracker status={order.status} etaMinutes={order.etaMinutes} />
+
+          {canCustomerEdit ? (
+            <Button
+              variant="mint-outline"
+              size="sm"
+              onPress={() => setEditingOrder(order)}
+            >
+              <Pencil size={15} color={colors.primary} />
+              <Text className="font-label-bold text-label-md text-primary">
+                تعديل الطلب
+              </Text>
+            </Button>
+          ) : null}
         </Card>
       );
     }
@@ -235,6 +256,31 @@ export function OrdersScreen() {
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
         />
       )}
+
+      {editingOrder ? (
+        <OrderItemsEditorModal
+          order={editingOrder}
+          mode="customer"
+          isSaving={isSavingEdit}
+          onClose={() => setEditingOrder(null)}
+          onSave={async (nextItems) => {
+            try {
+              await updateCustomerOrder({
+                orderId: editingOrder.id,
+                items: nextItems.map((it) => ({
+                  productId: it.productId,
+                  quantity: it.quantity,
+                })),
+              });
+              showToast('تم تعديل طلبك وإرساله للمراجعة والتأكيد');
+              setEditingOrder(null);
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : STRINGS.common.errorMessage;
+              showToast(msg || STRINGS.common.errorMessage, 'error');
+            }
+          }}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }

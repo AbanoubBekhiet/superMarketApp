@@ -1,12 +1,14 @@
 import * as Location from 'expo-location';
-import { LocateFixed, X } from 'lucide-react-native';
+import { LocateFixed, Map as MapIcon, X } from 'lucide-react-native';
 import { useState } from 'react';
-import { Modal, Pressable, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { AreaSelectField } from '@/components/ui/AreaSelectField';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { STRINGS } from '@/constants/strings';
+import { MapLocationPickerModal } from '@/features/profile/components/MapLocationPickerModal';
 import { useAddAddress } from '@/features/profile/hooks/useProfile';
-import { reverseGeocodeCoords, useResolvedGeoAddress } from '@/lib/geocoding';
+import { useResolvedGeoAddress } from '@/lib/geocoding';
 import { useAuthStore } from '@/store/authStore';
 import { useUiStore } from '@/store/uiStore';
 import { colors } from '@/theme/tokens';
@@ -20,7 +22,8 @@ interface AddressPickerModalProps {
 }
 
 /**
- * Shared bottom-sheet modal allowing each customer to view and update their single delivery address.
+ * Shared bottom-sheet modal allowing each customer to update their single delivery address.
+ * Manual street text stays strictly user-entered and is never overwritten by GPS/map picks.
  */
 export function AddressPickerModal({
   visible,
@@ -34,13 +37,13 @@ export function AddressPickerModal({
   const { mutateAsync: saveAddress, isPending } = useAddAddress();
   const primaryAddress = addresses.find((a) => a.isDefault) ?? addresses[0];
 
-  const [draftLabel, setDraftLabel] = useState<string | null>(null);
   const [draftStreet, setDraftStreet] = useState<string | null>(null);
   const [draftArea, setDraftArea] = useState<string | null>(null);
   const [draftCoords, setDraftCoords] = useState<{ latitude: number; longitude: number } | null>(
     null,
   );
   const [locating, setLocating] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
 
   const activeLat = draftCoords?.latitude ?? primaryAddress?.latitude ?? user?.latitude ?? null;
   const activeLng = draftCoords?.longitude ?? primaryAddress?.longitude ?? user?.longitude ?? null;
@@ -54,15 +57,14 @@ export function AddressPickerModal({
     fallback: fallbackPrimaryText,
   });
 
-  const label = draftLabel ?? primaryAddress?.label ?? '';
-  const street = draftStreet ?? primaryAddress?.street ?? '';
-  const area = draftArea ?? primaryAddress?.area ?? '';
+  const street = draftStreet ?? user?.manualAddress ?? primaryAddress?.street ?? '';
+  const area = draftArea ?? primaryAddress?.area ?? user?.area ?? '';
 
   const handleClose = () => {
-    setDraftLabel(null);
     setDraftStreet(null);
     setDraftArea(null);
     setDraftCoords(null);
+    setMapOpen(false);
     onClose();
   };
 
@@ -86,14 +88,6 @@ export function AddressPickerModal({
       }
       const { latitude, longitude } = position.coords;
       setDraftCoords({ latitude, longitude });
-      const geo = await reverseGeocodeCoords(latitude, longitude);
-      if (geo) {
-        if (!draftLabel?.trim() && !primaryAddress?.label) {
-          setDraftLabel('موقعي الحالي');
-        }
-        setDraftStreet(geo.street);
-        setDraftArea(geo.area);
-      }
       showToast(STRINGS.auth.locationDetected);
     } catch {
       showToast(STRINGS.auth.locationFailed, 'error');
@@ -103,13 +97,13 @@ export function AddressPickerModal({
   };
 
   const handleSave = async () => {
-    if (!label.trim() || !street.trim() || !area.trim()) {
+    if (!street.trim() || !area.trim()) {
       showToast(STRINGS.common.requiredField, 'error');
       return;
     }
     try {
       const saved = await saveAddress({
-        label: label.trim(),
+        label: primaryAddress?.label || 'عنوان التوصيل',
         street: street.trim(),
         area: area.trim(),
         city: primaryAddress?.city || 'الإسكندرية',
@@ -117,11 +111,13 @@ export function AddressPickerModal({
         longitude: activeLng,
         isDefault: true,
       });
-      if (activeLat != null && activeLng != null) {
-        await updateUser({ area: area.trim(), latitude: activeLat, longitude: activeLng }).catch(
-          () => undefined,
-        );
-      }
+      await updateUser({
+        area: area.trim(),
+        manualAddress: street.trim(),
+        ...(activeLat != null && activeLng != null
+          ? { latitude: activeLat, longitude: activeLng }
+          : {}),
+      }).catch(() => undefined);
       onSelectAddress?.(saved.id);
       showToast(STRINGS.profile.updatedSuccess);
       handleClose();
@@ -131,84 +127,115 @@ export function AddressPickerModal({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
-      <Pressable className="flex-1 bg-on-surface/40 justify-end" onPress={handleClose}>
-        <Pressable
-          onPress={(e) => e.stopPropagation()}
-          className="bg-surface-card rounded-t-xl p-lg gap-md border-t border-outline-subtle"
-        >
-          <View className="flex-row items-center justify-between pb-sm border-b border-outline-subtle">
-            <Text className="font-headline text-title-lg text-on-surface">
-              {STRINGS.home.chooseAddressTitle}
-            </Text>
-            <Pressable
-              onPress={handleClose}
-              accessibilityRole="button"
-              accessibilityLabel={STRINGS.common.close}
-              hitSlop={8}
-            >
-              <X size={20} color={colors.onSurfaceMuted} />
-            </Pressable>
-          </View>
-
-          {primaryAddress || coordsText ? (
-            <View className="p-md rounded-lg border bg-mint-surface border-primary gap-xs">
-              {primaryAddress ? (
-                <Text className="font-title text-title-sm text-on-surface text-right">
-                  {primaryAddress.label} — {primaryAddress.area}
-                </Text>
-              ) : null}
-              <Text className="font-body text-body-sm text-on-surface-muted text-right">
-                {resolvedAddress}
+    <>
+      <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
+        <Pressable className="flex-1 bg-on-surface/40 justify-end" onPress={handleClose}>
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            className="bg-surface-card rounded-t-xl p-lg gap-md border-t border-outline-subtle max-h-[88%]"
+          >
+            <View className="flex-row items-center justify-between pb-sm border-b border-outline-subtle">
+              <Text className="font-headline text-title-lg text-on-surface">
+                {STRINGS.home.chooseAddressTitle}
               </Text>
-              {coordsText ? (
-                <Text
-                  className="font-body text-body-sm text-primary text-right"
-                  style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}
-                >
-                  {coordsText}
-                </Text>
-              ) : null}
+              <Pressable
+                onPress={handleClose}
+                accessibilityRole="button"
+                accessibilityLabel={STRINGS.common.close}
+                hitSlop={8}
+              >
+                <X size={20} color={colors.onSurfaceMuted} />
+              </Pressable>
             </View>
-          ) : null}
 
-          <View className="gap-sm">
-            <Button
-              variant="mint-outline"
-              size="sm"
-              isLoading={locating}
-              onPress={handleDetectGps}
+            <ScrollView
+              contentContainerClassName="gap-md pb-sm"
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
             >
-              <LocateFixed size={15} color={colors.primary} />
-              <Text className="font-label-bold text-label-md text-primary">
-                {locating ? STRINGS.auth.detectingLocation : STRINGS.auth.detectLocationBtn}
-              </Text>
-            </Button>
-            <Input
-              placeholder={STRINGS.profile.addressLabelPlaceholder}
-              value={label}
-              onChangeText={setDraftLabel}
-            />
-            <Input
-              placeholder={STRINGS.profile.addressStreetPlaceholder}
-              value={street}
-              onChangeText={setDraftStreet}
-            />
-            <Input
-              placeholder={STRINGS.profile.addressAreaPlaceholder}
-              value={area}
-              onChangeText={setDraftArea}
-            />
-            <Button
-              variant="primary"
-              size="lg"
-              isLoading={isPending}
-              label={STRINGS.common.save}
-              onPress={handleSave}
-            />
-          </View>
+              {primaryAddress || coordsText ? (
+                <View className="p-md rounded-lg border bg-mint-surface border-primary gap-xs">
+                  {area ? (
+                    <Text className="font-title text-title-sm text-on-surface text-right">
+                      {area}
+                    </Text>
+                  ) : null}
+                  <Text className="font-body text-body-sm text-on-surface-muted text-right">
+                    {resolvedAddress}
+                  </Text>
+                  {coordsText ? (
+                    <Text
+                      className="font-body text-body-sm text-primary text-right"
+                      style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}
+                    >
+                      {coordsText}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+
+              <View className="flex-row gap-sm">
+                <View className="flex-1">
+                  <Button
+                    variant="mint-outline"
+                    size="sm"
+                    isLoading={locating}
+                    onPress={handleDetectGps}
+                  >
+                    <LocateFixed size={15} color={colors.primary} />
+                    <Text className="font-label-bold text-label-sm text-primary">
+                      {locating ? STRINGS.auth.detectingLocation : 'موقعي الحالي'}
+                    </Text>
+                  </Button>
+                </View>
+                <View className="flex-1">
+                  <Button
+                    variant="mint"
+                    size="sm"
+                    onPress={() => setMapOpen(true)}
+                  >
+                    <MapIcon size={15} color={colors.primary} />
+                    <Text className="font-label-bold text-label-sm text-on-mint-surface">
+                      تحديد من الخريطة
+                    </Text>
+                  </Button>
+                </View>
+              </View>
+
+              <AreaSelectField
+                label="المنطقة"
+                placeholder={STRINGS.profile.addressAreaPlaceholder}
+                value={area}
+                onChange={setDraftArea}
+              />
+              <Input
+                label="العنوان المكتوب بالإيد"
+                placeholder={STRINGS.profile.addressStreetPlaceholder}
+                value={street}
+                onChangeText={setDraftStreet}
+              />
+              <Button
+                variant="primary"
+                size="lg"
+                isLoading={isPending}
+                label={STRINGS.common.save}
+                onPress={handleSave}
+              />
+            </ScrollView>
+          </Pressable>
         </Pressable>
-      </Pressable>
-    </Modal>
+      </Modal>
+
+      <MapLocationPickerModal
+        visible={mapOpen}
+        initialLatitude={activeLat}
+        initialLongitude={activeLng}
+        onClose={() => setMapOpen(false)}
+        onConfirm={({ latitude, longitude }) => {
+          setDraftCoords({ latitude, longitude });
+          showToast('تم تحديد الموقع من الخريطة بنجاح');
+        }}
+      />
+    </>
   );
 }

@@ -16,6 +16,7 @@ import { AddressPickerModal } from '@/features/profile/components/AddressPickerM
 import {
   useAddresses,
   useAppSettings,
+  useServiceAreas,
   useSetDefaultAddress,
 } from '@/features/profile/hooks/useProfile';
 import { formatCurrency, formatNumber } from '@/lib/format';
@@ -38,6 +39,7 @@ export function CartCheckoutScreen() {
 
   const { data: addresses = [] } = useAddresses();
   const { data: settings = [] } = useAppSettings();
+  const { data: serviceAreas = [] } = useServiceAreas();
   const { mutate: setDefaultAddress } = useSetDefaultAddress();
   const { mutateAsync: createOrder, isPending } = useCreateOrder();
 
@@ -70,6 +72,16 @@ export function CartCheckoutScreen() {
   const effectiveDiscount = items.length > 0 ? Math.min(discountAmount, subtotal) : 0;
   const total = Math.max(0, subtotal + deliveryFee - effectiveDiscount);
   const itemsCount = items.reduce((sum, i) => sum + i.quantity, 0);
+  const distinctItemsCount = items.length;
+  const activeAreaName = (activeAddress?.area || user?.area || '').trim();
+  const matchedArea = serviceAreas.find((a) => a.name.trim() === activeAreaName) ?? null;
+  const minAreaItems = matchedArea?.minItemsCount ?? 0;
+  const minAreaTotal = matchedArea?.minOrderTotal ?? 0;
+  const missingAreaItems =
+    minAreaItems > 0 && distinctItemsCount < minAreaItems ? minAreaItems - distinctItemsCount : 0;
+  const missingAreaTotal =
+    minAreaTotal > 0 && total < minAreaTotal ? Number((minAreaTotal - total).toFixed(2)) : 0;
+  const belowAreaLimits = missingAreaItems > 0 || missingAreaTotal > 0;
 
   const handleApplyPromo = async () => {
     const code = promoInput.trim();
@@ -98,6 +110,17 @@ export function CartCheckoutScreen() {
     if (!activeAddress) {
       setAddressModalOpen(true);
       showToast(STRINGS.home.chooseAddressTitle, 'error');
+      return;
+    }
+    if (belowAreaLimits) {
+      const reasons: string[] = [];
+      if (missingAreaItems > 0) {
+        reasons.push(`عدد الأصناف يجب ألا يقل عن ${formatNumber(minAreaItems)} صنف`);
+      }
+      if (missingAreaTotal > 0) {
+        reasons.push(`إجمالي الفاتورة يجب ألا يقل عن ${formatCurrency(minAreaTotal)}`);
+      }
+      showToast(`لمنطقة ${activeAreaName}: ${reasons.join(' و')}`, 'error');
       return;
     }
     try {
@@ -331,9 +354,44 @@ export function CartCheckoutScreen() {
               </Text>
             </View>
 
+            {minAreaItems > 0 || minAreaTotal > 0 ? (
+              <View
+                className={`p-md rounded-lg border gap-xs ${
+                  belowAreaLimits
+                    ? 'bg-error-container/60 border-error/40'
+                    : 'bg-mint-surface border-outline'
+                }`}
+              >
+                <Text
+                  className={`font-title text-title-sm text-right ${
+                    belowAreaLimits ? 'text-error' : 'text-primary'
+                  }`}
+                >
+                  {belowAreaLimits
+                    ? `حد الطلب الأدنى لمنطقة «${activeAreaName}»`
+                    : `تم استيفاء الحد الأدنى لمنطقة «${activeAreaName}»`}
+                </Text>
+                {minAreaItems > 0 ? (
+                  <Text className="font-body text-body-sm text-on-surface text-right">
+                    • عدد الأصناف المطلوب: {formatNumber(minAreaItems)} صنف (الحالي:{' '}
+                    {formatNumber(distinctItemsCount)}
+                    {missingAreaItems > 0 ? ` — متبقي ${formatNumber(missingAreaItems)}` : ''})
+                  </Text>
+                ) : null}
+                {minAreaTotal > 0 ? (
+                  <Text className="font-body text-body-sm text-on-surface text-right">
+                    • إجمالي الفاتورة المطلوب: {formatCurrency(minAreaTotal)} (الحالي:{' '}
+                    {formatCurrency(total)}
+                    {missingAreaTotal > 0 ? ` — متبقي ${formatCurrency(missingAreaTotal)}` : ''})
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+
             <Button
               variant="primary"
               size="lg"
+              disabled={belowAreaLimits}
               isLoading={isPending}
               label={`${STRINGS.cart.confirmOrder} — ${formatCurrency(total)}`}
               onPress={handleConfirmOrder}

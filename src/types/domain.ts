@@ -20,6 +20,8 @@ export interface User {
   isActive: boolean;
   avatarKey?: string;
   area: string;
+  storeName?: string | null;
+  manualAddress?: string | null;
   latitude?: number | null;
   longitude?: number | null;
   ordersCount: number;
@@ -168,6 +170,15 @@ export interface AppSettingItem {
   key: string;
   value: string;
   description?: string | null;
+}
+
+export interface ServiceArea {
+  id: string;
+  name: string;
+  minItemsCount: number;
+  minOrderTotal: number;
+  isActive: boolean;
+  createdAt?: string;
 }
 
 export type DeliveryTimeSlot = 'instant' | 'scheduled';

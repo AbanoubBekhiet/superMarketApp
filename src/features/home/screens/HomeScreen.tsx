@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { Bell, ChevronDown, MapPin, Search, X } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, MapPin, Search, X } from 'lucide-react-native';
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -113,7 +113,29 @@ export function HomeScreen() {
   const [visibleCount, setVisibleCount] = useState(HOME_PRODUCTS_PAGE_SIZE);
 
   const bannerListRef = useRef<FlatList<PromoSlide> | null>(null);
+  const categoriesScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const categoriesScrollXRef = useRef(0);
+  const [arrowNudgeAnim] = useState(() => new Animated.Value(0));
   const isDraggingBannerRef = useRef(false);
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(arrowNudgeAnim, {
+          toValue: 5,
+          duration: 650,
+          useNativeDriver: true,
+        }),
+        Animated.timing(arrowNudgeAnim, {
+          toValue: 0,
+          duration: 650,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [arrowNudgeAnim]);
   const activeSlideIndexRef = useRef(0);
 
   const { data: categories = [], refetch: refetchCategories } = useCategories();
@@ -514,9 +536,14 @@ export function HomeScreen() {
               </View>
 
               <ScrollView
+                ref={categoriesScrollRef}
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                contentContainerClassName="gap-md"
+                contentContainerClassName="gap-md px-xs"
+                onScroll={(e) => {
+                  categoriesScrollXRef.current = e.nativeEvent.contentOffset.x;
+                }}
+                scrollEventThrottle={16}
               >
                 {categories
                   .filter((c) => c.isActive)
@@ -529,7 +556,7 @@ export function HomeScreen() {
                           params: { categoryId: category.id },
                         })
                       }
-                      className="w-[76px] items-center gap-xs"
+                      className="w-[92px] items-center gap-xs"
                     >
                       <View className="w-16 h-16 rounded-lg bg-mint-surface border border-outline p-xs overflow-hidden">
                         <Image
@@ -539,15 +566,50 @@ export function HomeScreen() {
                           accessibilityLabel={category.name}
                         />
                       </View>
-                      <Text
-                        className="font-label text-label-sm text-on-surface text-center"
-                        numberOfLines={1}
-                      >
+                      <Text className="font-label text-label-sm text-on-surface text-center leading-4">
                         {category.name}
                       </Text>
                     </Pressable>
                   ))}
               </ScrollView>
+
+              {categories.filter((c) => c.isActive).length > 3 ? (
+                <View className="flex-row items-center justify-center gap-lg pt-xs">
+                  <Pressable
+                    onPress={() => {
+                      const nextX = Math.max(0, categoriesScrollXRef.current - 160);
+                      categoriesScrollRef.current?.scrollTo({ x: nextX, animated: true });
+                    }}
+                    hitSlop={8}
+                    accessibilityLabel="تمرير الأقسام لليمين"
+                    className="w-8 h-8 rounded-full bg-mint-surface border border-outline items-center justify-center"
+                  >
+                    <Animated.View style={{ transform: [{ translateX: arrowNudgeAnim }] }}>
+                      <ChevronRight size={18} color={colors.primary} />
+                    </Animated.View>
+                  </Pressable>
+                  <Text className="font-body text-body-sm text-on-surface-subtle">
+                    اسحب يميناً أو يساراً
+                  </Text>
+                  <Pressable
+                    onPress={() => {
+                      const nextX = categoriesScrollXRef.current + 160;
+                      categoriesScrollRef.current?.scrollTo({ x: nextX, animated: true });
+                    }}
+                    hitSlop={8}
+                    accessibilityLabel="تمرير الأقسام لليسار"
+                    className="w-8 h-8 rounded-full bg-mint-surface border border-outline items-center justify-center"
+                  >
+                    <Animated.View
+                      style={{
+                        transform: [{ translateX: Animated.multiply(arrowNudgeAnim, -1) }],
+                      }}
+                    >
+                      <ChevronLeft size={18} color={colors.primary} />
+                    </Animated.View>
+                  </Pressable>
+                </View>
+              ) : null}
             </View>
 
             {/* Products Sections */}

@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   CreditCard,
   LogOut,
+  MapPin,
   Settings,
   ShoppingBag,
   ShoppingCart,
@@ -28,6 +29,7 @@ import { NotificationCardItem } from '@/features/profile/components/Notification
 import {
   useMarkAllNotificationsRead,
   useNotifications,
+  useServiceAreas,
 } from '@/features/profile/hooks/useProfile';
 import { formatCurrency, formatNumber } from '@/lib/format';
 import { getLocalImage } from '@/lib/images';
@@ -42,6 +44,7 @@ export function AdminDashboardScreen() {
 
   const { data: overview, isLoading, isError, refetch } = useAdminOverview();
   const { data: activeCarts = [] } = useActiveCarts();
+  const { data: serviceAreas = [] } = useServiceAreas();
   const { data: notifications = [] } = useNotifications();
   const { mutate: markAllRead } = useMarkAllNotificationsRead();
 
@@ -241,6 +244,37 @@ export function AdminDashboardScreen() {
                     numberOfLines={1}
                   >
                     {STRINGS.admin.activeCartsNavSubtitle}
+                  </Text>
+                </View>
+              </View>
+              <ChevronLeft size={20} color={colors.onSurfaceMuted} />
+            </Card>
+          </Pressable>
+
+          {/* Areas Management Navigation */}
+          <Pressable
+            onPress={() => router.push('/admin-areas' as Href)}
+            accessibilityRole="button"
+            accessibilityLabel="إدارة المناطق"
+            className="active:opacity-90"
+          >
+            <Card className="flex-row items-center justify-between gap-md">
+              <View className="flex-row items-center gap-md flex-1 min-w-0">
+                <View className="w-11 h-11 rounded-md bg-mint-surface items-center justify-center shrink-0">
+                  <MapPin size={20} color={colors.primary} />
+                </View>
+                <View className="flex-1 min-w-0 gap-xs">
+                  <View className="flex-row items-center gap-sm">
+                    <Text className="font-headline text-title-md text-on-surface text-right">
+                      إدارة المناطق
+                    </Text>
+                    <Badge variant="mint" label={formatNumber(serviceAreas.length)} />
+                  </View>
+                  <Text
+                    className="font-body text-body-sm text-on-surface-subtle text-right"
+                    numberOfLines={1}
+                  >
+                    إضافة وحذف مناطق التوصيل المتاحة للعملاء
                   </Text>
                 </View>
               </View>
